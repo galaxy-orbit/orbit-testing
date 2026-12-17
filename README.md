@@ -10,9 +10,6 @@ Part of the [Orbit framework](https://github.com/galaxy-orbit/packages) — a Ne
 ```bash
 bun add @galaxy-stack/orbit-testing
 ```
-
-# @galaxy-stack/orbit-testing
-
 ## Mô tả
 Testing utilities cho Orbit framework với mock module builder và HTTP testing helpers.
 

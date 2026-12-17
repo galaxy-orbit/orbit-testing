@@ -28,6 +28,11 @@ export class TestingModule {
     return this.container.resolve<T>(token);
   }
 
+  /** Alias of get() matching OrbitApplication.getService / Nest's app.get. */
+  async getService<T>(token: Type<T> | string | symbol): Promise<T> {
+    return this.get(token);
+  }
+
   getRoutes(): RouteDefinition[] {
     return this.routes;
   }
@@ -184,6 +189,126 @@ export class TestResponse {
     }
     return this;
   }
+}
+
+export interface MockExecutionContextOptions {
+  headers?: Record<string, string> | Headers;
+  params?: Record<string, string>;
+  query?: Record<string, any>;
+  user?: any;
+  body?: any;
+  url?: string;
+  method?: string;
+  handler?: Function;
+  class?: Type | (new (...args: any[]) => any);
+  /** Extra properties merged onto the mock request. */
+  request?: Record<string, any>;
+  response?: any;
+}
+
+export interface MockExecutionContext {
+  getRequest<T = any>(): T;
+  getResponse<T = any>(): T;
+  getHandler(): Function;
+  getClass(): any;
+  getArgs(): any[];
+  getArgByIndex(index: number): any;
+  getType<T extends string = 'http'>(): T;
+  switchToHttp(): { getRequest<T = any>(): T; getResponse<T = any>(): T };
+  switchToRpc(): any;
+  switchToWs(): any;
+  [key: string]: any;
+}
+
+const NOOP_HANDLER = function handler(): void {};
+class MockController {}
+
+/**
+ * Build a Nest-style ExecutionContext for guard/interceptor/pipe unit tests.
+ *
+ * The mock request exposes headers both as a plain object and via a
+ * case-insensitive get() method, so guards written for Web Request work
+ * unchanged.
+ */
+export function createMockExecutionContext(
+  options: MockExecutionContextOptions = {}
+): MockExecutionContext {
+  const headerEntries: Array<[string, string]> = [];
+  if (options.headers instanceof Headers) {
+    options.headers.forEach((value, key) => headerEntries.push([key, value]));
+  } else if (options.headers) {
+    for (const [key, value] of Object.entries(options.headers)) {
+      headerEntries.push([key, String(value)]);
+    }
+  }
+
+  const headersObj: Record<string, string> = {};
+  for (const [key, value] of headerEntries) {
+    headersObj[key] = value;
+    // Plain-object header access is commonly lower-cased by guards.
+    const lower = key.toLowerCase();
+    if (!(lower in headersObj)) headersObj[lower] = value;
+  }
+
+  const headers = Object.assign(headersObj, {
+    get(name: string): string | null {
+      const lower = name.toLowerCase();
+      const found = headerEntries.find(([key]) => key.toLowerCase() === lower);
+      return found ? found[1] : null;
+    },
+    has(name: string): boolean {
+      return headers.get(name) !== null;
+    },
+    entries(): IterableIterator<[string, string]> {
+      return headerEntries[Symbol.iterator]();
+    },
+    forEach(cb: (value: string, key: string) => void): void {
+      for (const [key, value] of headerEntries) cb(value, key);
+    },
+  });
+
+  const request: any = {
+    method: (options.method || 'GET').toUpperCase(),
+    url: options.url || '/',
+    headers,
+    params: options.params ?? {},
+    query: options.query ?? {},
+    body: options.body,
+    user: options.user,
+    ...(options.request ?? {}),
+  };
+  if (options.user !== undefined && request.user === undefined) {
+    request.user = options.user;
+  }
+
+  const response: any = options.response ?? {
+    statusCode: 200,
+    headers: new Headers(),
+    setHeader() {},
+    getHeader() { return undefined; },
+  };
+
+  const handler = options.handler ?? NOOP_HANDLER;
+  const controllerClass = options.class ?? MockController;
+  const args = [request, response, () => {}];
+
+  const context: MockExecutionContext = {
+    getRequest: () => request,
+    getResponse: () => response,
+    getHandler: () => handler,
+    getClass: () => controllerClass,
+    getArgs: () => args,
+    getArgByIndex: (index: number) => args[index],
+    getType: () => 'http' as any,
+    switchToHttp: () => ({
+      getRequest: () => request,
+      getResponse: () => response,
+    }),
+    switchToRpc: () => ({ getData: () => options.body, getContext: () => request }),
+    switchToWs: () => ({ getClient: () => ({}), getData: () => options.body, getPattern: () => '' }),
+  };
+
+  return context;
 }
 
 export function createMock<T extends object>(partial: Partial<T> = {}): T {

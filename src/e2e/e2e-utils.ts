@@ -10,6 +10,7 @@ export interface GalaxyAppLike {
   listen(port: number): Promise<void>;
   close(): Promise<void>;
   port?: number;
+  getService?(token: any): Promise<any> | any;
 }
 
 export interface BunFactoryLike {
@@ -49,6 +50,25 @@ export class E2ETestingModule {
 
   getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  /**
+   * Resolve a provider from the running application (delegates to
+   * OrbitApplication.getService / container). Throws when the app is not
+   * started or the factory app does not support service lookup.
+   */
+  async getService<T = any>(token: any): Promise<T> {
+    if (!this.app) {
+      throw new Error('E2ETestingModule is not started. Call start() before getService().');
+    }
+    const app = this.app as GalaxyAppLike & { getService?: (token: any) => Promise<any> | any; getContainer?: () => { resolve: (t: any) => Promise<T> } };
+    if (typeof app.getService === 'function') {
+      return await app.getService(token);
+    }
+    if (typeof app.getContainer === 'function') {
+      return await app.getContainer().resolve(token);
+    }
+    throw new Error('Application does not expose getService() or getContainer()');
   }
 
   async request(method: string, path: string, options: RequestInit = {}): Promise<E2EResponse> {
