@@ -1,6 +1,6 @@
 {
   "name": "@galaxy-stack/orbit-testing",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "description": "Testing utilities for Orbit applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,9 +19,9 @@
     "changeset": "changeset"
   },
   "dependencies": {
-    "@galaxy-stack/orbit-core": "^0.3.0",
-    "@galaxy-stack/orbit-common": "^0.2.0",
-    "zod": "^3.22.0"
+    "@galaxy-stack/orbit-core": "^0.4.0",
+    "@galaxy-stack/orbit-common": "^0.3.0",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -30,6 +30,18 @@
     "@changesets/cli": "^2.27.0",
     "@types/node": "^22.0.0"
   },
+  "sideEffects": [
+    "./dist/index.js"
+  ],
+  "keywords": [
+    "orbit",
+    "bun",
+    "testing",
+    "contract-testing",
+    "zod",
+    "mock",
+    "e2e"
+  ],
   "author": "Orbit Team",
   "license": "MIT",
   "publishConfig": {

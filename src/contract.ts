@@ -1,4 +1,184 @@
-import { z, type ZodType, type ZodObject, type ZodRawShape } from 'zod';
+import type { ZodType } from 'zod';
+
+/**
+ * Schema introspection helpers that understand both Zod 4 and Zod 3 schemas.
+ *
+ * Zod 4 stores the definition at `schema._zod.def` with a lower-case `type`
+ * (`'object'`, `'array'`, `'optional'`, `'nullable'`, ...), an object `shape`
+ * for objects and `element` for arrays. Zod 3 stores it at `schema._def` with a
+ * `typeName` (`'ZodObject'`, ...), a `shape()` function and `type` as the array
+ * element. Both layouts are supported so contract validation works with either
+ * installed major version.
+ */
+type SchemaKind =
+  | 'object'
+  | 'array'
+  | 'optional'
+  | 'nullable'
+  | 'default'
+  | 'string'
+  | 'number'
+  | 'boolean'
+  | 'union'
+  | 'literal'
+  | 'enum'
+  | 'record'
+  | 'tuple'
+  | 'unknown'
+  | 'any'
+  | 'never'
+  | 'null'
+  | 'undefined'
+  | 'void'
+  | 'date'
+  | 'bigint'
+  | 'custom'
+  | 'lazy'
+  | 'pipe'
+  | 'transform'
+  | 'other';
+
+const ZOD3_KIND_BY_TYPE_NAME: Record<string, SchemaKind> = {
+  ZodObject: 'object',
+  ZodArray: 'array',
+  ZodOptional: 'optional',
+  ZodNullable: 'nullable',
+  ZodDefault: 'default',
+  ZodString: 'string',
+  ZodNumber: 'number',
+  ZodBoolean: 'boolean',
+  ZodUnion: 'union',
+  ZodLiteral: 'literal',
+  ZodEnum: 'enum',
+  ZodNativeEnum: 'enum',
+  ZodRecord: 'record',
+  ZodTuple: 'tuple',
+  ZodUnknown: 'unknown',
+  ZodAny: 'any',
+  ZodNever: 'never',
+  ZodNull: 'null',
+  ZodUndefined: 'undefined',
+  ZodVoid: 'void',
+  ZodDate: 'date',
+  ZodBigInt: 'bigint',
+  ZodEffects: 'transform',
+  ZodLazy: 'lazy',
+};
+
+/** Map a Zod 4 `_zod.def.type` value onto our canonical kind. */
+function normalizeZod4Type(type: string): SchemaKind {
+  switch (type) {
+    case 'object':
+      return 'object';
+    case 'array':
+      return 'array';
+    case 'optional':
+      return 'optional';
+    case 'nullable':
+      return 'nullable';
+    case 'default':
+    case 'prefault':
+      return 'default';
+    case 'string':
+      return 'string';
+    case 'number':
+      return 'number';
+    case 'boolean':
+      return 'boolean';
+    case 'union':
+      return 'union';
+    case 'literal':
+      return 'literal';
+    case 'enum':
+      return 'enum';
+    case 'record':
+      return 'record';
+    case 'tuple':
+      return 'tuple';
+    case 'unknown':
+      return 'unknown';
+    case 'any':
+      return 'any';
+    case 'never':
+      return 'never';
+    case 'null':
+      return 'null';
+    case 'undefined':
+      return 'undefined';
+    case 'void':
+      return 'void';
+    case 'date':
+      return 'date';
+    case 'bigint':
+      return 'bigint';
+    case 'lazy':
+      return 'lazy';
+    case 'pipe':
+    case 'transform':
+    case 'catch':
+    case 'readonly':
+    case 'nonoptional':
+      return 'transform';
+    default:
+      return 'other';
+  }
+}
+
+/** Raw definition object (`_zod.def` on Zod 4, `_def` on Zod 3). */
+function schemaDef(schema: any): any {
+  if (!schema || typeof schema !== 'object') return undefined;
+  const zod4Def = schema._zod?.def;
+  if (zod4Def && typeof zod4Def === 'object') return zod4Def;
+  return schema._def;
+}
+
+/** Canonical kind of a schema, or undefined when it is not a recognized schema. */
+function schemaKind(schema: any): SchemaKind | undefined {
+  const def = schemaDef(schema);
+  if (!def || typeof def !== 'object') return undefined;
+
+  const zod4Type = schema?._zod?.def?.type ?? (typeof def.type === 'string' ? def.type : undefined);
+  if (typeof zod4Type === 'string') return normalizeZod4Type(zod4Type);
+
+  if (typeof def.typeName === 'string') {
+    return ZOD3_KIND_BY_TYPE_NAME[def.typeName] ?? 'other';
+  }
+  return undefined;
+}
+
+/** Field map of an object schema (Zod 4 object `shape`, Zod 3 `shape()`). */
+function schemaShape(schema: any): Record<string, any> {
+  const def = schemaDef(schema);
+  const rawShape = def?.shape ?? schema?.shape;
+  if (typeof rawShape === 'function') {
+    try {
+      return rawShape.call(schema) ?? {};
+    } catch {
+      return {};
+    }
+  }
+  return rawShape && typeof rawShape === 'object' ? rawShape : {};
+}
+
+/** Element schema of an array (Zod 4 `element`, Zod 3 `type`). */
+function schemaArrayElement(schema: any): any {
+  const def = schemaDef(schema);
+  if (!def) return undefined;
+  if (def.element && typeof def.element === 'object') return def.element;
+  return def.type && typeof def.type === 'object' ? def.type : undefined;
+}
+
+/** Inner schema of a wrapper (optional / nullable / default / prefault). */
+function schemaInnerType(schema: any): any {
+  const def = schemaDef(schema);
+  if (!def) return undefined;
+  return def.innerType ?? def.type;
+}
+
+function isOptionalSchema(schema: any): boolean {
+  const kind = schemaKind(schema);
+  return kind === 'optional' || kind === 'default';
+}
 
 export interface ContractDefinition {
   name: string;
@@ -197,38 +377,47 @@ export class ContractValidator {
   ): boolean {
     if (!consumer) return true;
     if (!producer) return false;
-    
-    const producerDef = (producer as any)._def;
-    const consumerDef = (consumer as any)._def;
-    
-    if (!producerDef || !consumerDef) return false;
-    if (producerDef.typeName !== consumerDef.typeName) return false;
-    
-    if (producerDef.typeName === 'ZodObject') {
-      const producerShape = producerDef.shape?.() || {};
-      const consumerShape = consumerDef.shape?.() || {};
-      
+
+    const producerKind = schemaKind(producer);
+    const consumerKind = schemaKind(consumer);
+    if (!producerKind || !consumerKind) return false;
+    if (producerKind !== consumerKind) return false;
+
+    if (producerKind === 'object') {
+      const producerShape = schemaShape(producer);
+      const consumerShape = schemaShape(consumer);
+
       for (const key of Object.keys(consumerShape)) {
         if (!(key in producerShape)) {
+          // A consumer field missing from the provider is tolerated only when
+          // the consumer marks it optional (or defaulted).
           const consumerField = consumerShape[key];
-          const isOptional = (consumerField as any)?._def?.typeName === 'ZodOptional';
-          if (!isOptional) return false;
-        } else {
-          if (!this.schemasCompatible(producerShape[key], consumerShape[key])) {
-            return false;
-          }
+          if (!isOptionalSchema(consumerField)) return false;
+        } else if (!this.schemasCompatible(producerShape[key], consumerShape[key])) {
+          return false;
         }
       }
+      return true;
     }
-    
-    if (producerDef.typeName === 'ZodArray') {
-      return this.schemasCompatible(producerDef.type, consumerDef.type);
+
+    if (producerKind === 'array') {
+      return this.schemasCompatible(
+        schemaArrayElement(producer),
+        schemaArrayElement(consumer)
+      );
     }
-    
-    if (producerDef.typeName === 'ZodOptional' || producerDef.typeName === 'ZodNullable') {
-      return this.schemasCompatible(producerDef.innerType, consumerDef.innerType);
+
+    if (
+      producerKind === 'optional' ||
+      producerKind === 'nullable' ||
+      producerKind === 'default'
+    ) {
+      return this.schemasCompatible(
+        schemaInnerType(producer),
+        schemaInnerType(consumer)
+      );
     }
-    
+
     return true;
   }
 }
@@ -320,28 +509,30 @@ export class ContractTestRunner {
   }
 
   private generateMockData(schema: ZodType): unknown {
-    const def = (schema as any)._def;
-    
-    switch (def?.typeName) {
-      case 'ZodString':
+    switch (schemaKind(schema)) {
+      case 'string':
         return 'mock-string';
-      case 'ZodNumber':
+      case 'number':
         return 42;
-      case 'ZodBoolean':
+      case 'boolean':
         return true;
-      case 'ZodArray':
-        return [this.generateMockData(def.type)];
-      case 'ZodObject':
+      case 'array': {
+        const element = schemaArrayElement(schema);
+        return element ? [this.generateMockData(element)] : [];
+      }
+      case 'object': {
         const obj: Record<string, unknown> = {};
-        const shape = def.shape();
-        for (const [key, value] of Object.entries(shape)) {
+        for (const [key, value] of Object.entries(schemaShape(schema))) {
           obj[key] = this.generateMockData(value as ZodType);
         }
         return obj;
-      case 'ZodOptional':
-        return this.generateMockData(def.innerType);
-      case 'ZodNullable':
-        return this.generateMockData(def.innerType);
+      }
+      case 'optional':
+      case 'nullable':
+      case 'default': {
+        const inner = schemaInnerType(schema);
+        return inner ? this.generateMockData(inner) : null;
+      }
       default:
         return null;
     }
